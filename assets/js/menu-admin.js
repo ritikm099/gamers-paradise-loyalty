@@ -88,6 +88,26 @@ function injectStyles() {
     .ma-upload-status { font-size: 11px; margin-top: 4px; color: var(--muted); min-height: 14px; }
     .ma-upload-status.ok { color: var(--success); }
     .ma-upload-status.err { color: #f87171; }
+    .ma-item.is-new { border-color: rgba(139,92,246,.55); box-shadow: 0 0 0 3px rgba(139,92,246,.14);
+        transition: box-shadow .4s ease, border-color .4s ease; }
+    .ma-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center;
+        justify-content: center; padding: 16px; background: rgba(2,2,8,.72);
+        -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+    .ma-modal__card { width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto;
+        background: #0b0b14; border: 1px solid rgba(255,255,255,.08); border-radius: 16px;
+        box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+    .ma-modal__head { display: flex; align-items: center; justify-content: space-between;
+        padding: 14px 16px 4px; }
+    .ma-modal__head h3 { font-size: 16px; margin: 0; color: var(--text); }
+    .ma-modal__body { padding: 2px 16px 6px; }
+    .ma-modal__body .ma-label { margin-top: 10px; }
+    .ma-modal__two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+    .ma-modal__actions { display: flex; gap: 8px; padding: 12px 16px 16px; }
+    .ma-modal__actions .primary-btn { flex: 1; }
+    .ma-modal__preview { margin-top: 8px; }
+    .ma-modal__preview img { width: 100%; max-height: 150px; object-fit: cover; border-radius: 10px;
+        border: 1px solid rgba(255,255,255,.08); display: block; }
+    @media (max-width: 480px) { .ma-modal__two { grid-template-columns: 1fr; } }
     @media (max-width: 640px) {
         .ma-grid { grid-template-columns: 1fr; }
     }
@@ -256,6 +276,200 @@ function syncFromDom() {
     });
 }
 
+// ─── New item form ───
+//
+// Adding inline pushed a blank row into a list that can be thousands of
+// pixels tall, so the entry was easy to miss and the viewport stayed where
+// it was. The form keeps the create step in front of the person using it.
+
+function nextSortOrder(category) {
+    return draft
+        .filter((item) => item.category === category)
+        .reduce((max, item) => Math.max(max, Number(item.sortOrder) || 0), 0) + 10;
+}
+
+/** Scrolls a fully rendered row into view and puts the cursor in its name. */
+function focusItemRow(index) {
+    const row = root.querySelector(`.ma-item[data-index="${index}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.classList.add('is-new');
+    setTimeout(() => row.classList.remove('is-new'), 1600);
+    const nameField = row.querySelector('[data-field="name"]');
+    if (nameField) setTimeout(() => nameField.focus({ preventScroll: true }), 260);
+}
+
+let modal = null;
+let modalEscape = null;
+
+function closeItemModal() {
+    if (!modal) return;
+    modal.remove();
+    modal = null;
+    document.body.style.overflow = '';
+    if (modalEscape) {
+        document.removeEventListener('keydown', modalEscape);
+        modalEscape = null;
+    }
+}
+
+function openItemModal() {
+    if (modal) return;
+
+    const firstCat = (categories[0] && categories[0].id) || '';
+    const item = {
+        _new: true,
+        id: `new-${++newSeq}`,
+        name: '',
+        description: '',
+        price: 0,
+        category: firstCat,
+        imageUrl: '',
+        tags: [],
+        sortOrder: nextSortOrder(firstCat),
+        available: true,
+        featured: false
+    };
+
+    modal = document.createElement('div');
+    modal.className = 'ma-modal';
+    modal.innerHTML = `
+        <div class="ma-modal__card" role="dialog" aria-modal="true" aria-labelledby="maModalTitle">
+            <div class="ma-modal__head">
+                <h3 id="maModalTitle">New item</h3>
+                <button class="ma-del" type="button" data-close aria-label="Close">✕</button>
+            </div>
+            <div class="ma-modal__body">
+                <label class="ma-label" for="maNewName">Name</label>
+                <input class="ma-field" id="maNewName" maxlength="60" placeholder="Peri Peri Fries">
+                <div class="ma-modal__two">
+                    <div>
+                        <label class="ma-label" for="maNewPrice">Price (₹)</label>
+                        <input class="ma-field" id="maNewPrice" type="number" min="0" step="1" value="0">
+                    </div>
+                    <div>
+                        <label class="ma-label" for="maNewCategory">Category</label>
+                        <select class="ma-field" id="maNewCategory">${categoryOptions(firstCat)}</select>
+                    </div>
+                </div>
+                <label class="ma-label" for="maNewDescription">Description</label>
+                <input class="ma-field" id="maNewDescription" maxlength="140"
+                    placeholder="Short line shown on the card">
+                <label class="ma-label" for="maNewImage">Image</label>
+                <div class="ma-image-row">
+                    <input class="ma-field" id="maNewImage" placeholder="Paste a link, or upload a photo">
+                    <label class="ma-upload-btn" title="Upload a photo from this device">
+                        <span aria-hidden="true">⬆</span> Upload
+                        <input type="file" accept="image/*" id="maNewUpload" hidden>
+                    </label>
+                </div>
+                <div class="ma-upload-status" id="maNewStatus"></div>
+                <div class="ma-modal__preview" id="maNewPreview" hidden><img alt=""></div>
+                <div class="ma-modal__two">
+                    <div>
+                        <label class="ma-label" for="maNewSort">Sort order</label>
+                        <input class="ma-field" id="maNewSort" type="number" step="1" value="${item.sortOrder}">
+                    </div>
+                    <div class="ma-toggles">
+                        <label><input type="checkbox" id="maNewAvailable" checked> Available</label>
+                        <label><input type="checkbox" id="maNewFeatured"> Featured</label>
+                    </div>
+                </div>
+                <label class="ma-label">Tags</label>
+                <div class="ma-tags" id="maNewTags">${tagChips([])}</div>
+                <div class="ma-status" id="maModalStatus"></div>
+            </div>
+            <div class="ma-modal__actions">
+                <button class="primary-btn" type="button" id="maNewSave">Add item</button>
+                <button class="secondary-btn" type="button" data-close>Cancel</button>
+            </div>
+        </div>`;
+
+    document.body.appendChild(modal);
+    document.body.style.overflow = 'hidden';
+
+    const $ = (id) => modal.querySelector(`#${id}`);
+    const nameInput = $('maNewName');
+    setTimeout(() => nameInput && nameInput.focus(), 60);
+
+    modal.querySelectorAll('[data-close]').forEach((btn) => btn.addEventListener('click', closeItemModal));
+    modal.addEventListener('click', (event) => {
+        if (event.target === modal) closeItemModal();
+    });
+    modalEscape = (event) => {
+        if (event.key === 'Escape') closeItemModal();
+    };
+    document.addEventListener('keydown', modalEscape);
+
+    // Tags behave like the inline rows, but scoped to the form.
+    modal.querySelectorAll('#maNewTags .ma-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+            const tag = chip.dataset.tag;
+            const on = chip.getAttribute('aria-pressed') === 'true';
+            chip.setAttribute('aria-pressed', String(!on));
+            item.tags = on ? item.tags.filter((t) => t !== tag) : [...item.tags, tag];
+        });
+    });
+
+    const upload = $('maNewUpload');
+    upload.addEventListener('change', async () => {
+        const file = upload.files && upload.files[0];
+        if (!file) return;
+        const status = $('maNewStatus');
+        const button = upload.closest('.ma-upload-btn');
+        button.classList.add('busy');
+        setUploadStatus(status, 'Compressing…', '');
+        try {
+            item.imageUrl = await compressImage(file);
+            const preview = $('maNewPreview');
+            preview.hidden = false;
+            preview.querySelector('img').src = item.imageUrl;
+            $('maNewImage').placeholder = 'Photo ready — it saves with the item';
+            setUploadStatus(status, '✓ Photo ready', 'ok');
+        } catch (e) {
+            setUploadStatus(status, `✗ ${e && e.message ? e.message : e}`, 'err');
+        } finally {
+            button.classList.remove('busy');
+            upload.value = '';
+        }
+    });
+
+    $('maNewSave').addEventListener('click', () => {
+        const status = $('maModalStatus');
+        const name = nameInput.value.trim();
+        const price = Number($('maNewPrice').value);
+
+        if (!name) {
+            status.textContent = 'Give the item a name first.';
+            status.className = 'ma-status show err';
+            nameInput.focus();
+            return;
+        }
+        if (!(price >= 0)) {
+            status.textContent = 'Price must be zero or more.';
+            status.className = 'ma-status show err';
+            return;
+        }
+
+        const typedImage = $('maNewImage').value.trim();
+        item.name = name;
+        item.price = Math.round(price);
+        item.category = $('maNewCategory').value;
+        item.description = $('maNewDescription').value.trim();
+        item.imageUrl = typedImage || item.imageUrl;
+        item.sortOrder = Number($('maNewSort').value) || 0;
+        item.available = $('maNewAvailable').checked;
+        item.featured = $('maNewFeatured').checked;
+
+        // Added to the draft, not Firestore: “Save Changes” still commits.
+        const index = draft.length;
+        draft.push(item);
+        closeItemModal();
+        render();
+        focusItemRow(index);
+    });
+}
+
 // ─── Events ───
 
 function wire() {
@@ -385,28 +599,12 @@ function wire() {
         render();
     });
 
-    // Add item
+    // Add item — opens the create form rather than dropping a blank row into
+    // a long list and leaving the viewport wherever it was.
     const addItem = document.getElementById('maAddItem');
     if (addItem) addItem.addEventListener('click', () => {
         syncFromDom();
-        const firstCat = (categories[0] && categories[0].id) || '';
-        const maxOrder = draft
-            .filter((i) => i.category === firstCat)
-            .reduce((m, i) => Math.max(m, Number(i.sortOrder) || 0), 0);
-        draft.push({
-            _new: true,
-            id: `new-${++newSeq}`,
-            name: '',
-            description: '',
-            price: 0,
-            category: firstCat,
-            imageUrl: '',
-            tags: [],
-            sortOrder: maxOrder + 10,
-            available: true,
-            featured: false
-        });
-        render();
+        openItemModal();
     });
 
     // Reload
