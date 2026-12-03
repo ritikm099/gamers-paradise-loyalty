@@ -86,12 +86,12 @@ export const DEFAULT_MENU = [
     { id: 'kitkat-shake', name: 'Kitkat Shake', description: 'Creamy chocolate shake with crunchy KitKat pieces.', price: 120, category: 'shakes', imageUrl: 'assets/images/menu/kitkat-shake.jpg', tags: ['veg', 'contains-dairy'], sortOrder: 20, available: true, featured: false },
     { id: 'biscoff-thick-shake', name: 'Biscoff Thick Shake', description: 'Caramelised Biscoff blended into a rich thick shake.', price: 130, category: 'shakes', imageUrl: 'assets/images/menu/biscoff-thick-shake.jpg', tags: ['veg', 'contains-dairy'], sortOrder: 30, available: true, featured: true },
     // Coffee & Drinks
-    { id: 'hot-coffee', name: 'Hot Coffee', description: 'Freshly brewed hot coffee, served strong and warm.', price: 60, category: 'drinks', imageUrl: 'assets/images/menu/hot-coffee.jpg', tags: ['veg', 'contains-dairy', 'caffeine'], sortOrder: 10, available: true, featured: false },
+    { id: 'hot-coffee', name: 'Hot Coffee', description: 'Freshly brewed hot coffee, served strong and warm.', price: 60, category: 'drinks', imageUrl: 'assets/images/menu/hot-coffee.webp', tags: ['veg', 'contains-dairy', 'caffeine'], sortOrder: 10, available: true, featured: false },
     { id: 'cold-coffee', name: 'Cold Coffee', description: 'Chilled iced brew with cream — the house favourite.', price: 100, category: 'drinks', imageUrl: 'assets/images/menu/cold-coffee.jpg', tags: ['veg', 'contains-dairy', 'caffeine'], sortOrder: 20, available: true, featured: true },
-    { id: 'water', name: 'Water', description: 'Chilled packaged drinking water.', price: 10, category: 'drinks', imageUrl: 'assets/images/menu/water.jpg', tags: ['vegan'], sortOrder: 30, available: true, featured: false },
+    { id: 'water', name: 'Water', description: 'Chilled packaged drinking water.', price: 10, category: 'drinks', imageUrl: 'assets/images/menu/water.avif', tags: ['vegan'], sortOrder: 30, available: true, featured: false },
     { id: 'diet-coke', name: 'Diet Coke', description: 'Sugar-free cola, served ice cold.', price: 60, category: 'drinks', imageUrl: 'assets/images/menu/diet-coke.jpg', tags: ['vegan', 'caffeine'], sortOrder: 40, available: true, featured: false },
     // Snacks & Extras
-    { id: 'cyob-chips-bag', name: 'CYOB Chips Bag', description: 'Build your own bag of chips and pick your flavours.', price: 80, category: 'snacks', imageUrl: 'assets/images/menu/cyob-chips-bag.jpg', tags: ['veg'], sortOrder: 10, available: true, featured: false }
+    { id: 'cyob-chips-bag', name: 'CYOB Chips Bag', description: 'Build your own bag of chips and pick your flavours.', price: 80, category: 'snacks', imageUrl: 'assets/images/menu/cyob-chips-bag.webp', tags: ['veg'], sortOrder: 10, available: true, featured: false }
 ];
 
 /** Fallback image path for a category (bundled, always available). */
