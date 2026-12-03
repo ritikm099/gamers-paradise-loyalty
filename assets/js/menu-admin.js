@@ -16,7 +16,7 @@ import {
     resolveImage,
     TAGS,
     TAG_LABELS
-} from './menu-data.js';
+} from './menu-data.js?v=3';
 
 let root = null;
 let draft = [];          // working copy of menu items
@@ -74,6 +74,20 @@ function injectStyles() {
     .ma-status.ok { color: var(--success); }
     .ma-status.err { color: #f87171; }
     .ma-empty { color: var(--muted); font-size: 12px; padding: 10px; }
+    .ma-image-row { display: flex; gap: 6px; align-items: stretch; }
+    .ma-image-row .ma-field { flex: 1; min-width: 0; }
+    .ma-upload-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+        padding: 0 12px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.02); color: var(--muted); font-size: 12px;
+        font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .ma-upload-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.28); }
+    .ma-upload-btn.busy { opacity: .6; pointer-events: none; }
+    .ma-clear-btn { flex: 0 0 auto; padding: 0 10px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(248,113,113,.25); background: rgba(248,113,113,.06);
+        color: #f87171; font-size: 12px; font-weight: 600; font-family: inherit; }
+    .ma-upload-status { font-size: 11px; margin-top: 4px; color: var(--muted); min-height: 14px; }
+    .ma-upload-status.ok { color: var(--success); }
+    .ma-upload-status.err { color: #f87171; }
     @media (max-width: 640px) {
         .ma-grid { grid-template-columns: 1fr; }
     }
@@ -99,6 +113,16 @@ function tagChips(selected) {
     return TAGS.map((t) =>
         `<button type="button" class="ma-chip" data-tag="${esc(t)}" aria-pressed="${selected.includes(t)}">${esc(TAG_LABELS[t] || t)}</button>`
     ).join('');
+}
+
+/**
+ * Uploaded photos are stored as data URLs on the item. They are kept out of
+ * the input on re-render (megabytes of base64 in the DOM per item) and shown
+ * by the thumbnail instead, so a blank field never means "no image".
+ */
+function typedImage(item) {
+    const value = String(item.imageUrl || '');
+    return value.startsWith('data:') ? '' : value;
 }
 
 function itemRow(item, index) {
@@ -129,8 +153,19 @@ function itemRow(item, index) {
                     <input class="ma-field" data-field="description" value="${esc(item.description || '')}" placeholder="Short description shown on the card">
                 </div>
                 <div class="ma-full">
-                    <label class="ma-label">Image URL (blank = category image)</label>
-                    <input class="ma-field" data-field="imageUrl" value="${esc(item.imageUrl || '')}" placeholder="https://… or assets/…">
+                    <label class="ma-label">Image</label>
+                    <div class="ma-image-row">
+                        <input class="ma-field" data-field="imageUrl" value="${esc(typedImage(item))}"
+                            placeholder="${item.imageUrl && String(item.imageUrl).startsWith('data:')
+                                ? 'Photo uploaded — upload another to replace it'
+                                : 'Paste a link, or upload a photo'}'>
+                        <label class="ma-upload-btn" title="Upload a photo from this device">
+                            <span aria-hidden="true">⬆</span> Upload
+                            <input type="file" accept="image/*" data-upload="${index}" hidden>
+                        </label>
+                        ${item.imageUrl ? `<button type="button" class="ma-clear-btn" data-clearimg="${index}" title="Remove the image">Clear</button>` : ''}
+                    </div>
+                    <div class="ma-upload-status" data-ustatus="${index}"></div>
                 </div>
                 <div>
                     <label class="ma-label">Sort order</label>
@@ -166,7 +201,7 @@ function render() {
         : '';
 
     root.innerHTML = `
-        <p class="ma-hint">Add, edit, reorder or remove items. Changes are saved to the cloud when you press Save.</p>
+        <p class="ma-hint">Add, edit, reorder or remove items. Upload a photo to keep a compressed copy with the item — no image hosting needed. Changes are saved when you press Save.</p>
         ${draft.length ? (groups + orphanBlock) : '<div class="ma-empty">No items yet. Use “+ Add Item”.</div>'}
 
         <div class="ma-group-title">🗂️ Categories</div>
@@ -201,6 +236,13 @@ function syncFromDom() {
             const field = el.dataset.field;
             if (el.type === 'checkbox') item[field] = el.checked;
             else if (field === 'price' || field === 'sortOrder') item[field] = Number(el.value) || 0;
+            // A blank link must not wipe an uploaded photo: data URLs are
+            // kept out of the input, so only a typed value replaces it.
+            // Use “Clear” to drop an image.
+            else if (field === 'imageUrl') {
+                const typed = el.value.trim();
+                if (typed) item.imageUrl = typed;
+            }
             else item[field] = el.value;
         });
     });
@@ -236,13 +278,70 @@ function wire() {
     root.querySelectorAll('select[data-field="category"]').forEach((sel) => {
         sel.addEventListener('change', () => {
             const row = sel.closest('.ma-item');
-            const img = row.querySelector('.ma-thumb img');
-            const urlInput = row.querySelector('[data-field="imageUrl"]');
-            const custom = urlInput && urlInput.value.trim();
-            if (img) {
-                img.src = custom || `assets/images/menu/${sel.value}.svg`;
-                img.onerror = () => { img.onerror = null; img.src = 'assets/images/menu/placeholder.svg'; };
+            const item = draft[Number(row.dataset.index)];
+            if (item) item.category = sel.value;
+            setThumb(row.querySelector('.ma-thumb img'),
+                (item && item.imageUrl) || `assets/images/menu/${sel.value}.svg`);
+        });
+    });
+
+    // Upload a photo: re-encoded in the browser and stored on the item, so
+    // no Storage bucket or extra Firestore rules are needed.
+    root.querySelectorAll('[data-upload]').forEach((input) => {
+        input.addEventListener('change', async () => {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            const row = input.closest('.ma-item');
+            const item = row && draft[Number(row.dataset.index)];
+            if (!row || !item) return;
+            const button = input.closest('.ma-upload-btn');
+            const status = row.querySelector('[data-ustatus]');
+            const field = row.querySelector('[data-field="imageUrl"]');
+            button.classList.add('busy');
+            setUploadStatus(status, 'Compressing…', '');
+            try {
+                const dataUrl = await compressImage(file);
+                item.imageUrl = dataUrl;
+                if (field) {
+                    field.value = '';
+                    field.placeholder = 'Photo uploaded — upload another to replace it';
+                }
+                setThumb(row.querySelector('.ma-thumb img'), dataUrl);
+                setUploadStatus(status, `✓ ${humanSize(dataUrl.length)} — saved with the item when you press Save`, 'ok');
+                if (!row.querySelector('[data-clearimg]')) {
+                    const clear = document.createElement('button');
+                    clear.type = 'button';
+                    clear.className = 'ma-clear-btn';
+                    clear.dataset.clearimg = String(Number(row.dataset.index));
+                    clear.textContent = 'Clear';
+                    clear.title = 'Remove the image';
+                    button.insertAdjacentElement('afterend', clear);
+                    wireClear(clear);
+                }
+            } catch (e) {
+                setUploadStatus(status, `✗ ${e && e.message ? e.message : e}`, 'err');
+            } finally {
+                button.classList.remove('busy');
+                // Allow re-picking the same file after an error.
+                input.value = '';
             }
+        });
+    });
+
+    // Remove an image
+    root.querySelectorAll('[data-clearimg]').forEach((btn) => wireClear(btn));
+
+    // Manual link edits keep the thumbnail honest
+    root.querySelectorAll('[data-field="imageUrl"]').forEach((field) => {
+        field.addEventListener('change', () => {
+            const row = field.closest('.ma-item');
+            const item = row && draft[Number(row.dataset.index)];
+            if (!item) return;
+            const typed = field.value.trim();
+            if (!typed) return;
+            item.imageUrl = typed;
+            setThumb(row.querySelector('.ma-thumb img'), typed);
+            setUploadStatus(row.querySelector('[data-ustatus]'), '', '');
         });
     });
 
@@ -319,6 +418,103 @@ function wire() {
     // Save
     const save = document.getElementById('maSave');
     if (save) save.addEventListener('click', saveAll);
+}
+
+function wireClear(btn) {
+    btn.addEventListener('click', () => {
+        const row = btn.closest('.ma-item');
+        const item = row && draft[Number(row.dataset.index)];
+        if (!row || !item) return;
+        item.imageUrl = '';
+        const field = row.querySelector('[data-field="imageUrl"]');
+        if (field) {
+            field.value = '';
+            field.placeholder = 'Paste a link, or upload a photo';
+        }
+        setThumb(row.querySelector('.ma-thumb img'), `assets/images/menu/${item.category || 'other'}.svg`);
+        setUploadStatus(row.querySelector('[data-ustatus]'), 'Falls back to the category image.', '');
+        btn.remove();
+    });
+}
+
+function setThumb(img, src) {
+    if (!img) return;
+    img.onerror = () => { img.onerror = null; img.src = 'assets/images/menu/placeholder.svg'; };
+    img.src = src;
+}
+
+function setUploadStatus(node, message, tone) {
+    if (!node) return;
+    node.textContent = message;
+    node.className = `ma-upload-status${tone ? ' ' + tone : ''}`;
+}
+
+// ─── Image compression ───
+//
+// Firestore caps a document at 1 MiB, so uploaded photos are downscaled and
+// re-encoded in the browser before they are stored on the item. Keeping them
+// on the item avoids a Storage bucket, its rules and its billing.
+
+// Card-sized on purpose: every item is downloaded by every menu visitor,
+// so a photo should cost tens of KB, not hundreds.
+const IMAGE_PRESETS = [
+    { width: 640, quality: 0.72 },
+    { width: 560, quality: 0.65 },
+    { width: 480, quality: 0.55 }
+];
+const IMAGE_LIMIT = 300 * 1024;   // keeps a whole menu comfortably small
+
+function readFile(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('That file could not be read.'));
+        reader.readAsDataURL(file);
+    });
+}
+
+function loadImage(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('This browser cannot read that image. Use JPEG, PNG or WebP.'));
+        img.src = src;
+    });
+}
+
+function drawScaled(img, maxWidth) {
+    const naturalWidth = img.naturalWidth || maxWidth;
+    const naturalHeight = img.naturalHeight || maxWidth;
+    const scale = Math.min(1, maxWidth / naturalWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    // Fill first: a transparent PNG would otherwise encode as black or
+    // as a muddy halo once flattened to JPEG.
+    ctx.fillStyle = '#0a0a12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+}
+
+async function compressImage(file) {
+    if (!/^image\//.test(file.type)) throw new Error('Pick an image file.');
+    const img = await loadImage(await readFile(file));
+    let out = '';
+    for (const preset of IMAGE_PRESETS) {
+        out = drawScaled(img, preset.width).toDataURL('image/jpeg', preset.quality);
+        if (out.length <= IMAGE_LIMIT) return out;
+    }
+    // Saving an oversized document fails with an opaque Firestore error, so
+    // say plainly what to do instead.
+    throw new Error('That photo is too detailed to store — try a smaller or simpler image.');
+}
+
+function humanSize(chars) {
+    const bytes = Math.round((chars * 3) / 4);
+    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 // ─── Status ───

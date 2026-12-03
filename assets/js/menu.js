@@ -9,7 +9,7 @@ import {
     resolveImage,
     placeholderImage,
     TAG_LABELS
-} from './menu-data.js';
+} from './menu-data.js?v=3';
 
 const FAV_KEY = 'gp_menu_favorites';
 

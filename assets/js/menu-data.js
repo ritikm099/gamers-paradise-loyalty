@@ -164,8 +164,25 @@ export async function createMenuItem(data) {
 }
 
 export async function updateMenuItem(id, patch) {
-    const { db, doc, updateDoc } = await firestore();
-    await updateDoc(doc(db, MENU_COLLECTION, id), normalizeItem(patch, true));
+    const { db, doc, updateDoc, setDoc } = await firestore();
+    const ref = doc(db, MENU_COLLECTION, id);
+    try {
+        await updateDoc(ref, normalizeItem(patch, true));
+    } catch (e) {
+        // Items shown from the bundled DEFAULT_MENU (cyob-chips-bag, water, …)
+        // were never written to Firestore, so updateDoc answers with
+        // "No document to update" and the whole save batch fails. Create the
+        // document on first save instead of rejecting the edit.
+        if (!isMissingDoc(e)) throw e;
+        await setDoc(ref, normalizeItem(patch, false));
+    }
+}
+
+/** True for Firestore's "No document to update" / not-found error. */
+function isMissingDoc(e) {
+    const code = e && e.code;
+    const message = String((e && e.message) || '');
+    return code === 'not-found' || /no document to update/i.test(message);
 }
 
 export async function deleteMenuItem(id) {
