@@ -437,6 +437,53 @@ body.qr-review .page-shell > * {
     margin-top: 5px;
     line-height: 1.5;
 }
+.qr-questions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.qr-question {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.qr-question input {
+    min-width: 0;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+    padding: 9px 11px;
+    color: var(--text);
+    font-size: 13px;
+    font-family: inherit;
+}
+.qr-question input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+.qr-question .qr-q-label {
+    flex: 0 1 42%;
+}
+.qr-question .qr-q-options {
+    flex: 1 1 58%;
+}
+.qr-q-del {
+    flex: 0 0 auto;
+    background: none;
+    border: none;
+    color: #f87171;
+    font-size: 15px;
+    line-height: 1;
+    padding: 4px 6px;
+    cursor: pointer;
+}
+.qr-q-del:hover {
+    color: #fca5a5;
+}
+.qr-field #fAddQuestion {
+    margin-top: 2px;
+}
 .qr-row {
     display: flex;
     flex-wrap: wrap;
@@ -698,6 +745,9 @@ body.qr-review .page-shell > * {
     text-transform: uppercase;
     color: var(--muted);
     margin-bottom: 9px;
+}
+.review-q__group + .review-q__group {
+    margin-top: 14px;
 }
 .chips {
     display: flex;

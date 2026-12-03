@@ -95,6 +95,13 @@ export const DEFAULT_CODES = [
         businessType: 'cafe-restaurant',
         businessName: 'Gamers Paradise',
         highlights: ['Food quality', 'Ambiance'],
+        questions: [
+            {
+                label: 'What did you enjoy?',
+                options: ['240Hz gaming setups', 'butter chicken', 'the ambience', 'friendly staff']
+            },
+            { label: 'How was the service?', options: ['quick service', 'staff who explained the menu'] }
+        ],
         keywords: ['240Hz gaming setups', 'butter chicken', 'gaming café in Bhubaneswar'],
         active: true,
         createdAt: null,
@@ -130,6 +137,43 @@ export function businessTypeOf(id) {
 export function highlightsFor(record) {
     const custom = Array.isArray(record && record.highlights) ? record.highlights.filter(Boolean) : [];
     return custom.length ? custom : businessTypeOf(record && record.businessType).questions;
+}
+
+/**
+ * Owner-defined questions, each with tappable options:
+ *   [{ label: 'What did you enjoy?', options: ['the butter chicken', 'cosy lighting'] }]
+ *
+ * An option is a phrase the draft can use in a sentence, so it is stored
+ * without a leading article. A question with no options is a single chip.
+ */
+export function questionsFor(record) {
+    const list = record && record.questions;
+    if (!Array.isArray(list) || !list.length) return [];
+    return list
+        .map((q) => ({
+            label: String((q && q.label) || '').trim(),
+            options: Array.isArray(q && q.options)
+                ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 8)
+                : []
+        }))
+        .filter((q) => q.label || q.options.length);
+}
+
+/** "the butter chicken" → "butter chicken" so "The …" reads naturally. */
+export function barePhrase(value) {
+    return String(value || '').replace(/^\s*(?:the|a|an)\s+/i, '').trim();
+}
+
+function normalizeQuestion(question) {
+    const label = String((question && question.label) || '').trim().slice(0, 60);
+    const options = Array.isArray(question && question.options)
+        ? question.options
+            .map((o) => barePhrase(String(o || '').slice(0, 60)))
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+    if (!label && !options.length) return null;
+    return { label: label || options[0], options };
 }
 
 /**
@@ -207,6 +251,11 @@ export function normalizeCode(data, partial = false) {
     if (has('keywords')) {
         out.keywords = Array.isArray(data.keywords)
             ? data.keywords.map((k) => String(k || '').trim().slice(0, 60)).filter(Boolean).slice(0, 6)
+            : [];
+    }
+    if (has('questions')) {
+        out.questions = Array.isArray(data.questions)
+            ? data.questions.map(normalizeQuestion).filter(Boolean).slice(0, 6)
             : [];
     }
     if (has('active')) out.active = data.active !== false;

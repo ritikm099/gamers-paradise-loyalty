@@ -265,7 +265,7 @@ function blankDraft() {
         destination: '',
         businessType: 'cafe-restaurant',
         businessName: '',
-        highlights: '',
+        questions: [{ label: '', options: '' }],
         keywords: '',
         active: true
     };
@@ -280,10 +280,38 @@ function draftFrom(record) {
         destination: record.destination || '',
         businessType: record.businessType || 'cafe-restaurant',
         businessName: record.businessName || '',
-        highlights: Array.isArray(record.highlights) ? record.highlights.join(', ') : '',
+        questions: questionsFromRecord(record),
         keywords: Array.isArray(record.keywords) ? record.keywords.join(', ') : '',
         active: record.active !== false
     };
+}
+
+/**
+ * Questions with options are the current shape; codes saved earlier only had
+ * a flat list of highlights, so those become label-only questions.
+ */
+function questionsFromRecord(record) {
+    const saved = Array.isArray(record.questions) ? record.questions : [];
+    const rows = saved.map((q) => ({
+        label: String((q && q.label) || ''),
+        options: Array.isArray(q && q.options) ? q.options.join(', ') : ''
+    }));
+    if (rows.length) return rows;
+
+    const highlights = Array.isArray(record.highlights) ? record.highlights : [];
+    const fromHighlights = highlights.map((h) => ({ label: String(h), options: '' }));
+    return fromHighlights.length ? fromHighlights : [{ label: '', options: '' }];
+}
+
+function questionRows(rows) {
+    return rows.map((row) => `
+        <div class="qr-question">
+            <input class="qr-q-label" data-qfield="label" value="${escapeHtml(row.label)}"
+                placeholder="What did you enjoy?" maxlength="60" aria-label="Question">
+            <input class="qr-q-options" data-qfield="options" value="${escapeHtml(row.options)}"
+                placeholder="butter chicken, cosy lighting" aria-label="Options, comma separated">
+            <button class="qr-q-del" type="button" data-qdel aria-label="Remove question">✕</button>
+        </div>`).join('');
 }
 
 function editorHtml(draft) {
@@ -350,11 +378,12 @@ function editorHtml(draft) {
                 </div>
             </div>
             <div class="qr-field">
-                <label for="fHighlights">Feedback questions</label>
-                <input id="fHighlights" name="highlights" value="${escapeHtml(draft.highlights)}"
-                    placeholder="Food quality, Ambiance, Service" autocomplete="off">
-                <span class="hint">Comma separated. Leave blank to use the questions for the selected business
-                    type.</span>
+                <label>Feedback questions</label>
+                <div class="qr-questions" id="fQuestions">${questionRows(draft.questions)}</div>
+                <button class="ghost-btn" type="button" id="fAddQuestion">+ Add question</button>
+                <span class="hint">Each question can offer options the customer taps — those phrases are woven
+                    into the draft. Example: “What did you enjoy?” with “butter chicken, cosy lighting”.
+                    Leave options blank for a single yes/no chip.</span>
             </div>
             <div class="qr-field">
                 <label for="fKeywords">Google keywords</label>
@@ -453,6 +482,31 @@ function wireEditor(draft) {
         });
     }
 
+    // Question rows: add, remove, and keep at least one row in the editor.
+    const questionsBox = el('fQuestions');
+    const addQuestion = el('fAddQuestion');
+    if (addQuestion && questionsBox) {
+        addQuestion.addEventListener('click', () => {
+            questionsBox.insertAdjacentHTML('beforeend', questionRows([{ label: '', options: '' }]));
+            const rows = questionsBox.querySelectorAll('.qr-question');
+            const added = rows[rows.length - 1];
+            if (added) added.querySelector('.qr-q-label').focus();
+        });
+    }
+    if (questionsBox) {
+        questionsBox.addEventListener('click', (event) => {
+            const btn = event.target.closest('[data-qdel]');
+            if (!btn) return;
+            const row = btn.closest('.qr-question');
+            const rows = questionsBox.querySelectorAll('.qr-question');
+            if (rows.length <= 1) {
+                row.querySelectorAll('input').forEach((input) => { input.value = ''; });
+                return;
+            }
+            row.remove();
+        });
+    }
+
     const deleteBtn = el('qrDelete');
     if (deleteBtn) {
         deleteBtn.addEventListener('click', async () => {
@@ -481,9 +535,18 @@ function wireEditor(draft) {
         const destination = normalizeDestination(el('fDest').value);
         const businessName = el('fBiz') ? el('fBiz').value.trim() : '';
         const businessType = el('fBizType') ? el('fBizType').value : 'other';
-        const highlights = el('fHighlights')
-            ? el('fHighlights').value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8)
-            : [];
+        const questionsBox = el('fQuestions');
+        const questions = [...(questionsBox ? questionsBox.querySelectorAll('.qr-question') : [])]
+            .map((row) => ({
+                label: (row.querySelector('[data-qfield="label"]').value || '').trim(),
+                options: (row.querySelector('[data-qfield="options"]').value || '')
+                    .split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8)
+            }))
+            .filter((q) => q.label || q.options.length)
+            .slice(0, 6);
+        // Kept in sync so older pages and the type defaults still understand
+        // the record.
+        const highlights = questions.map((q) => q.label).filter(Boolean).slice(0, 8);
         const keywords = el('fKeywords')
             ? el('fKeywords').value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6)
             : [];
@@ -524,6 +587,7 @@ function wireEditor(draft) {
                 businessType,
                 businessName,
                 highlights,
+                questions,
                 keywords,
                 active
             }, { create: draft.isNew });

@@ -7,12 +7,15 @@
 //   3. Five stars → a human-sounding review is drafted for them to
 //      copy into Google. Anything lower → private note to the owner.
 //
-// The draft comes from a free browser-side AI writer (Puter.js, no
-// API key). If that is blocked or unavailable, the same draft is
-// composed on-device so the flow never dead-ends.
+// The draft is composed on the device itself: no AI account, no sign-in,
+// no network round-trip. Question options the owner configures are woven
+// into the sentences, so the draft still reads specific.
 // ─────────────────────────────────────────────────────────────
 
-import { getCode, highlightsFor, keywordsFor, businessTypeOf, isUsableDestination, logFeedback } from './qr-data.js';
+import {
+    getCode, highlightsFor, questionsFor, keywordsFor, barePhrase,
+    businessTypeOf, isUsableDestination, logFeedback
+} from './qr-data.js';
 import { initParticles } from './particles.js';
 
 const el = (id) => document.getElementById(id);
@@ -92,8 +95,12 @@ function businessName() {
 function chosenHighlights() {
     const picked = [...state.highlights];
     if (picked.length) return picked;
-    // Nothing picked: fall back to the first two questions for the type so
-    // the draft still has something concrete to say.
+    // Nothing picked: fall back to the first option of the first two
+    // questions so the draft still has something concrete to say.
+    const groups = questionsFor(state.record);
+    if (groups.length) {
+        return groups.slice(0, 2).map((g) => g.options[0] || g.label).filter(Boolean);
+    }
     return highlightsFor(state.record).slice(0, 2);
 }
 
@@ -142,9 +149,44 @@ function renderNotice(icon, title, message) {
         </div>`;
 }
 
+function chipMarkup(value) {
+    return `<button class="review-chip" type="button" data-highlight="${escapeHtml(value)}"
+                aria-pressed="false">${escapeHtml(value)}</button>`;
+}
+
+/**
+ * Questions render as their own chip groups. Codes created before questions
+ * existed (and type defaults) fall back to one “What stood out?” row.
+ */
+function questionsMarkup() {
+    const groups = questionsFor(state.record);
+    const withOptions = groups.filter((g) => g.options.length);
+    const labelOnly = groups.filter((g) => !g.options.length).map((g) => g.label);
+
+    if (!withOptions.length) {
+        const chips = labelOnly.length ? labelOnly : highlightsFor(state.record);
+        return `<div class="review-q__title">What stood out?</div>
+                <div class="chips">${chips.map(chipMarkup).join('')}</div>`;
+    }
+
+    const blocks = withOptions.map((group) => `
+        <div class="review-q__group">
+            <div class="review-q__title">${escapeHtml(group.label || 'What stood out?')}</div>
+            <div class="chips">${group.options.map(chipMarkup).join('')}</div>
+        </div>`).join('');
+
+    const extra = labelOnly.length
+        ? `<div class="review-q__group">
+               <div class="review-q__title">Also good</div>
+               <div class="chips">${labelOnly.map(chipMarkup).join('')}</div>
+           </div>`
+        : '';
+
+    return blocks + extra;
+}
+
 function renderRate() {
     const type = businessTypeOf(state.record && state.record.businessType);
-    const options = highlightsFor(state.record);
     const name = state.record.businessName || '';
     const detailHint = DETAIL_PLACEHOLDER[type.id] || DETAIL_PLACEHOLDER.other;
 
@@ -165,12 +207,7 @@ function renderRate() {
             <p class="star-caption" id="starCaption" aria-live="polite"></p>
 
             <div class="review-q" id="reviewQuestions" hidden>
-                <div class="review-q__title">What stood out?</div>
-                <div class="chips">
-                    ${options.map((option) => `
-                        <button class="review-chip" type="button" data-highlight="${escapeHtml(option)}"
-                                aria-pressed="false">${escapeHtml(option)}</button>`).join('')}
-                </div>
+                ${questionsMarkup()}
                 <div class="review-detail-field" id="reviewDetailField" hidden>
                     <div class="review-q__title">One detail</div>
                     <input class="review-detail" id="reviewDetail" type="text" maxlength="60"
@@ -262,7 +299,7 @@ function renderCompose(restore = false) {
 
             <div class="review-ai-state" id="aiState">
                 <span class="spinner" aria-hidden="true"></span>
-                <span id="aiText">Writing your draft…</span>
+                <span id="aiText">Drafting…</span>
             </div>
 
             <textarea class="review-text" id="reviewText" aria-label="Your review" maxlength="600"
@@ -380,7 +417,7 @@ function renderThanks() {
             ? '<button class="secondary-btn" type="button" id="stillGoogle">I would still like to review on Google</button>'
             : ''}
             </div>
-            <p class="review-note">No public post, no writing tool — just your words to the team.</p>
+            <p class="review-note">No public post — just your words to the team.</p>
         </div>`;
 
     el('sendPrivate').addEventListener('click', async () => {
@@ -419,29 +456,6 @@ function renderSent() {
 }
 
 // ─── Review drafting ───
-
-function buildPrompt(record, highlights, detail, keywords) {
-    const type = businessTypeOf(record.businessType);
-    const name = record.businessName || 'this business';
-    const lines = [
-        `Write one Google review for "${name}", a ${type.label.toLowerCase()} in India.`,
-        `The customer rated it five stars and specifically liked: ${highlights.join(', ')}.`
-    ];
-    if (detail) lines.push(`They asked for this detail to appear naturally: "${detail}".`);
-    if (keywords.length) {
-        lines.push(`If they fit the sentences, work in at most two of these search phrases: ${keywords.join('; ')}. Never list them, never put them in quotes.`);
-    }
-    lines.push(
-        'Rules: 2-3 sentences, 35-55 words, first person, natural tone like a real customer typing on a phone.',
-        'Mention the liked things naturally inside the sentences, never as a list.',
-        'Include one small concrete detail that fits the business type.',
-        'No emojis, no hashtags, no quotation marks, no greeting, no sign-off, no bullet points.',
-        'Never use "As an AI", never sound like a business replying, never mention stars or ratings.',
-        'Do not open with the same phrasing every time — vary the wording.',
-        'Return only the review text.'
-    );
-    return lines.join(' ');
-}
 
 // Every highlight has several phrasings: two customers who picked the same
 // chips must not end up with the same sentence. Google filters near-duplicate
@@ -545,7 +559,13 @@ const OPENERS = [
     (name) => `Finally tried ${name} last week and I get why people recommend it.`,
     (name) => `Spent an evening at ${name} recently and left happy.`,
     (name) => `Was at ${name} with friends over the weekend.`,
-    (name) => `Dropped into ${name} on a whim and stayed longer than planned.`
+    (name) => `Dropped into ${name} on a whim and stayed longer than planned.`,
+    (name) => `Quick visit to ${name} turned into a couple of hours.`,
+    (name) => `Took a friend along to ${name} and we both enjoyed it.`,
+    (name) => `Have been to ${name} a handful of times now and it is consistent.`,
+    (name) => `${name} has become my usual spot for this.`,
+    (name) => `Walked into ${name} not expecting much and was pleasantly surprised.`,
+    (name) => `Third visit to ${name} this month, so that says something.`
 ];
 
 const CLOSERS = [
@@ -554,20 +574,57 @@ const CLOSERS = [
     'Already planning my next visit.',
     'Easy recommendation from me.',
     'Good spot to keep in rotation.',
-    'No complaints, will be back.'
+    'No complaints, will be back.',
+    'Solid choice if you are in the area.',
+    'Happy to have found this one.',
+    'Worth the drive, honestly.',
+    'Will be bringing more people next time.',
+    'Left with no complaints at all.',
+    'Can see myself coming back often.'
 ];
 
 // Search phrases are woven into a sentence, never listed — a keyword dump
 // reads like spam to both Google and the next customer.
 const KEYWORD_LINES = [
-    (kw) => `If you are looking for ${kw}, this is the place.`,
+    (kw) => `If you are after ${kw}, this is the place.`,
     (kw) => `Came for ${kw} and left happy.`,
+    (kw) => `This is my go-to for ${kw} now.`,
+    (kw) => `Worth it just for ${kw}.`,
+    (kw) => `Came in for ${kw} and stayed for everything else.`,
     (kw) => `Hard to beat ${kw} around here.`
+];
+
+// The one detail the customer typed in, phrased four ways.
+const DETAIL_LINES = [
+    (detail) => `Came in for ${detail} and it delivered.`,
+    (detail) => `Ordered ${detail} and it was exactly right.`,
+    (detail) => `The ${detail} is the reason I will be back.`,
+    (detail) => `Went specifically for ${detail} — no regrets.`
+];
+
+// Options the owner configures are noun phrases, so they slot into these.
+const OPTION_LINES = [
+    (option) => `The ${option} really stood out.`,
+    (option) => `What stood out most was the ${option}.`,
+    (option) => `We especially liked the ${option}.`,
+    (option) => `The ${option} alone is worth coming back for.`,
+    (option) => `Honestly, the ${option} made the visit.`
 ];
 
 function pick(list) {
     return list[Math.floor(Math.random() * list.length)];
 }
+
+/** Picks anything but the previous index, so two drafts never open alike. */
+function pickFresh(list, previous) {
+    if (list.length < 2) return 0;
+    let index = Math.floor(Math.random() * list.length);
+    if (previous >= 0 && index === previous) index = (index + 1) % list.length;
+    return index;
+}
+
+let lastOpener = -1;
+let lastCloser = -1;
 
 function shuffled(list) {
     const out = list.slice();
@@ -591,20 +648,42 @@ function cleanDetail(input) {
         .slice(0, 60);
 }
 
-/** On-device draft, used when the AI writer is blocked or offline. */
+/** Builds the draft on the device — no account, no network, no sign-in. */
 function composeLocally(record, highlights, detail) {
     const name = record.businessName || 'this place';
     const keywords = keywordsFor(record);
-    const details = shuffled(highlights
-        .map((h) => {
-            const variants = DETAILS[String(h).toLowerCase()];
-            return variants ? pick(variants) : '';
-        })
-        .filter(Boolean)).slice(0, 2);
 
-    const parts = [pick(OPENERS)(name)];
-    if (detail) parts.push(`Came in for ${detail} and it delivered.`);
-    parts.push(...details);
+    // A selected option is already a phrase ("butter chicken"); a known chip
+    // label ("Food quality") still resolves through the DETAILS sentences.
+    const phrases = [];
+    const details = [];
+    highlights.forEach((item) => {
+        const variants = DETAILS[String(item || '').toLowerCase()];
+        if (variants) details.push(pick(variants));
+        else {
+            const phrase = barePhrase(item);
+            if (phrase) phrases.push(phrase);
+        }
+    });
+
+    // Different template per option: two "really stood out" sentences in a
+    // row is exactly what makes a draft read machine-made.
+    const optionTemplates = shuffled(OPTION_LINES);
+    const optionSentences = shuffled([...new Set(phrases)])
+        .slice(0, 2)
+        .map((phrase, index) => optionTemplates[index % optionTemplates.length](phrase));
+    const detailSentences = shuffled(details).slice(0, 2);
+
+    const openerIndex = pickFresh(OPENERS, lastOpener);
+    lastOpener = openerIndex;
+    const closerIndex = pickFresh(CLOSERS, lastCloser);
+    lastCloser = closerIndex;
+
+    const parts = [OPENERS[openerIndex](name)];
+    if (detail) parts.push(pick(DETAIL_LINES)(detail));
+    parts.push(...optionSentences);
+    // One generic sentence at most when the customer already gave options.
+    parts.push(...detailSentences.slice(0, optionSentences.length ? 1 : 2));
 
     // One keyword sentence at most, and only when the phrase reads naturally.
     const usable = keywords.filter((kw) => kw.length <= 40);
@@ -612,7 +691,7 @@ function composeLocally(record, highlights, detail) {
         parts.push(pick(KEYWORD_LINES)(pick(usable)));
     }
 
-    parts.push(pick(CLOSERS));
+    parts.push(CLOSERS[closerIndex]);
 
     // A four-sentence draft reads like an essay on a phone; trim if it runs long.
     if (parts.join(' ').split(/\s+/).length > 62) {
@@ -622,95 +701,19 @@ function composeLocally(record, highlights, detail) {
     return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-let aiPromise = null;
-function loadAiWriter() {
-    if (window.puter && window.puter.ai) return Promise.resolve(window.puter);
-    if (!aiPromise) {
-        aiPromise = new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = 'https://js.puter.com/v2/';
-            script.async = true;
-            script.onload = () => (window.puter ? resolve(window.puter) : reject(new Error('missing')));
-            script.onerror = () => reject(new Error('blocked'));
-            document.head.appendChild(script);
-        }).catch(() => null);
-    }
-    return aiPromise;
-}
-
-/** Pulls plain text out of whatever shape the writer replies with. */
-function replyText(reply) {
-    if (!reply) return '';
-    if (typeof reply === 'string') return reply;
-    if (typeof reply.text === 'string' && reply.text.trim()) return reply.text;
-    if (typeof reply.content === 'string' && reply.content.trim()) return reply.content;
-    const message = reply.message || {};
-    const content = message.content;
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) {
-        return content.map((part) => (typeof part === 'string' ? part : (part && part.text) || '')).join(' ');
-    }
-    return '';
-}
-
-/** Trims model chatter, markdown, emojis and hashtags into postable text. */
-function cleanReview(raw) {
-    let text = String(raw || '').trim();
-    if (!text) return '';
-    text = text.replace(/```[a-z]*\n?/gi, ' ');
-    text = text.replace(/^\s*(sure|certainly|of course|here'?s?)[^.\n]*[.:]\s*/i, '');
-    text = text.replace(/^["'“”]+|["'“”]+$/g, '');
-    text = text.replace(/#[\w-]+/g, ' ');
-    text = text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '');
-    text = text.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\s+/g, ' ').trim();
-    const sentences = text.match(/[^.!?]+[.!?]+/g);
-    if (sentences && sentences.length > 3) text = sentences.slice(0, 3).join(' ').trim();
-    return text;
-}
-
-async function askAi(record, highlights, detail) {
-    const writer = await loadAiWriter();
-    if (!writer || !writer.ai || typeof writer.ai.chat !== 'function') {
-        throw new Error('AI writer unavailable');
-    }
-    const reply = await Promise.race([
-        writer.ai.chat(buildPrompt(record, highlights, detail, keywordsFor(record))),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 22000))
-    ]);
-    const text = replyText(reply);
-    if (!text) throw new Error('empty reply');
-    return text;
-}
-
-async function generateReview() {
-    if (!state.record || state.generating) return;
+function generateReview() {
+    if (!state.record) return;
     const area = el('reviewText');
     if (!area) return;
 
-    const highlights = chosenHighlights();
-    const detail = cleanDetail(state.detail);
-    state.generating = true;
-    setAiState('Writing your draft…', true);
-
-    let text = '';
-    try {
-        text = cleanReview(await askAi(state.record, highlights, detail));
-    } catch (e) {
-        console.warn('[qr] AI draft unavailable, composing on-device:', e && e.message);
-    }
-
-    if (!text) {
-        text = composeLocally(state.record, highlights, detail);
-        setAiState('Drafted on this device — the writing tool is unavailable right now.', false);
-    } else {
-        setAiState('Draft ready — edit it if you like.', false);
-    }
+    const text = composeLocally(state.record, chosenHighlights(), cleanDetail(state.detail));
 
     state.review = text;
     state.generating = false;
     area.value = text;
     updateCounter();
     saveDraft();
+    setAiState('Drafted on this device — edit it if you like.', false);
 }
 
 function logOnce() {
