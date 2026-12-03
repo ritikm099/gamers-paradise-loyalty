@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#07070c" />
+    <meta name="description" content="Tell us how your visit was — it takes twenty seconds." />
+    <title>How was your visit? — Gamers Paradise</title>
+    <link rel="icon" href="../assets/logo.png" />
+    <link rel="apple-touch-icon" href="../assets/logo.png" />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Inter:wght@400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="../assets/css/theme.css?v=2">
+    <link rel="stylesheet" href="../assets/css/qr.css?v=2">
+</head>
+
+<body class="qr-page qr-review">
+
+    <canvas id="particles-canvas" aria-hidden="true"></canvas>
+
+    <div class="page-shell">
+
+        <header class="qr-nav">
+            <a class="nav-brand" href="../index.html" aria-label="Gamers Paradise home">
+                <img class="nav-logo" src="../assets/logo.png" alt="Gamers Paradise">
+            </a>
+            <div class="qr-nav-title">
+                <strong>Your visit</strong>
+                <span>20 seconds</span>
+            </div>
+        </header>
+
+        <main id="reviewRoot">
+            <div class="review-card">
+                <div class="review-biz"><span class="icon" aria-hidden="true">⏳</span>Loading</div>
+                <h1>One moment…</h1>
+                <p class="sub">Fetching this card.</p>
+            </div>
+        </main>
+
+    </div>
+
+    <div class="toast" id="reviewToast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="../assets/js/qr-review.js?v=2"></script>
+
+</body>
+
+</html>

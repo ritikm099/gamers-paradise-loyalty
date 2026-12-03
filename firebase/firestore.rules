@@ -60,8 +60,32 @@ service cloud.firestore {
       allow write: if true;
     }
 
+    // ─── QR codes (QR studio + review bridge) ───
+    // Read must stay public: go.html has to resolve a code for anyone
+    // holding a printed sticker, before any sign-in could happen.
+    match /qr_codes/{code} {
+      allow read: if true;
+      allow write: if true;
+    }
+
+    // Private feedback left by customers on the review bridge. Anyone
+    // may create a note; the browser can never read one back, so notes
+    // are visible only in the Firebase console (or behind an admin claim
+    // once you add one).
+    match /qr_feedback/{docId} {
+      allow create: if true;
+      allow read, update, delete: if false;
+    }
+
+    // Studio settings (the public base URL printed into codes).
+    match /qr_configs/{docId} {
+      allow read: if true;
+      allow write: if true;
+    }
+
     // ─── HARDENING (do this later) ───
-    // 1. Change both menu `allow write` lines above to:
+    // 1. Change the menu `allow write` lines and both `qr_codes` /
+    //    `qr_configs` `allow write` lines above to:
     //      allow write: if request.auth != null && request.auth.token.admin == true;
     // 2. Grant the claim once with the Admin SDK (needs a real Auth account):
     //      await getAuth().setCustomUserClaims(ADMIN_UID, { admin: true });
