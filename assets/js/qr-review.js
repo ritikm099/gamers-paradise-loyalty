@@ -37,6 +37,8 @@ const state = {
     record: null,
     rating: 0,
     highlights: new Set(),
+    // Typed "Other" answers; a preset list never covers every game or dish.
+    others: [],
     review: '',
     detail: '',
     logged: false,
@@ -93,7 +95,7 @@ function businessName() {
 }
 
 function chosenHighlights() {
-    const picked = [...state.highlights];
+    const picked = [...state.highlights, ...state.others].filter(Boolean);
     if (picked.length) return picked;
     // Nothing picked: fall back to the first option of the first two
     // questions so the draft still has something concrete to say.
@@ -119,6 +121,7 @@ function saveDraft() {
             rating: state.rating,
             detail: state.detail,
             highlights: [...state.highlights],
+            others: state.others,
             review: state.review
         }));
     } catch (e) {
@@ -172,7 +175,16 @@ function questionsMarkup() {
     const blocks = withOptions.map((group) => `
         <div class="review-q__group">
             <div class="review-q__title">${escapeHtml(group.label || 'What stood out?')}</div>
-            <div class="chips">${group.options.map(chipMarkup).join('')}</div>
+            <div class="chips">
+                ${group.options.map(chipMarkup).join('')}
+                <button class="review-chip review-chip--other" type="button" data-other aria-pressed="false">
+                    Other
+                </button>
+            </div>
+            <div class="review-q__other" hidden>
+                <input type="text" maxlength="40" autocomplete="off"
+                    placeholder="Something else — type it here" aria-label="Other answer">
+            </div>
         </div>`).join('');
 
     const extra = labelOnly.length
@@ -245,7 +257,7 @@ function wireRate() {
         });
     });
 
-    el('reviewRoot').querySelectorAll('.review-chip').forEach((chip) => {
+    el('reviewRoot').querySelectorAll('.review-chip[data-highlight]').forEach((chip) => {
         chip.addEventListener('click', () => {
             const value = chip.dataset.highlight;
             const on = chip.getAttribute('aria-pressed') === 'true';
@@ -255,6 +267,38 @@ function wireRate() {
             saveDraft();
         });
     });
+
+    // "Other": reveals a free-text box under the question's chips. The typed
+    // phrases join the picked options when the draft is composed.
+    const otherInputs = [...el('reviewRoot').querySelectorAll('.review-q__other input')];
+
+    // Kept aligned to the inputs (empty strings included) so an answer typed
+    // on the second question is not restored into the first one's box.
+    function syncOthers() {
+        state.others = otherInputs.map((input) => input.value.trim());
+        saveDraft();
+    }
+
+    el('reviewRoot').querySelectorAll('[data-other]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+            const group = chip.closest('.review-q__group');
+            const wrap = group && group.querySelector('.review-q__other');
+            if (!wrap) return;
+            const open = chip.getAttribute('aria-pressed') !== 'true';
+            chip.setAttribute('aria-pressed', String(open));
+            wrap.hidden = !open;
+            if (open) {
+                const input = wrap.querySelector('input');
+                if (input) input.focus();
+            } else {
+                const input = wrap.querySelector('input');
+                if (input) input.value = '';
+                syncOthers();
+            }
+        });
+    });
+
+    otherInputs.forEach((input) => input.addEventListener('input', syncOthers));
 
     const detailNode = el('reviewDetail');
     if (detailNode) {
@@ -266,6 +310,8 @@ function wireRate() {
 
     cont.addEventListener('click', () => {
         if (!state.rating) return;
+        // Capture the "Other" boxes before this view is replaced by the draft.
+        state.others = otherInputs.map((input) => input.value.trim());
         saveDraft();
         if (state.rating === 5) {
             renderCompose();
@@ -283,10 +329,21 @@ function wireRate() {
         cont.textContent = state.rating === 5 ? 'Continue' : 'Tell us what happened';
         const field = el('reviewDetailField');
         if (field) field.hidden = state.rating !== 5;
-        el('reviewRoot').querySelectorAll('.review-chip').forEach((chip) => {
+        el('reviewRoot').querySelectorAll('.review-chip[data-highlight]').forEach((chip) => {
             chip.setAttribute('aria-pressed', String(state.highlights.has(chip.dataset.highlight)));
         });
         if (detailNode) detailNode.value = state.detail;
+        // Bring back typed "Other" answers with their boxes open.
+        state.others.forEach((value, index) => {
+            const input = otherInputs[index];
+            if (!input || !value) return;
+            input.value = value;
+            const wrap = input.closest('.review-q__other');
+            if (!wrap) return;
+            wrap.hidden = false;
+            const chip = wrap.closest('.review-q__group').querySelector('[data-other]');
+            if (chip) chip.setAttribute('aria-pressed', 'true');
+        });
     }
 }
 
@@ -312,7 +369,7 @@ function renderCompose(restore = false) {
             <div class="review-actions">
                 <button class="primary-btn" type="button" id="copyReview">Copy review</button>
                 <button class="primary-btn" type="button" id="openGoogle" ${hasDestination ? '' : 'disabled'}>
-                    Open Google review
+                    Copy &amp; open Google review
                 </button>
                 <button class="secondary-btn" type="button" id="regenerate">Write another version</button>
             </div>
@@ -321,8 +378,8 @@ function renderCompose(restore = false) {
                 copy your review and paste it straight into Google Maps.</p>`}
 
             <ol class="review-steps">
-                <li>Tap <strong>Copy review</strong>.</li>
-                <li>Open Google and tap the review box.</li>
+                <li>Tap <strong>Copy &amp; open Google review</strong>.</li>
+                <li>Your review is already copied — tap the review box on Google.</li>
                 <li>Paste, then post. That is it.</li>
             </ol>
         </div>`;
@@ -386,10 +443,34 @@ function wireCompose() {
     el('openGoogle').addEventListener('click', () => {
         const text = area.value.trim();
         const destination = state.record.destination;
-        // Open first (a click must stay synchronous), then copy.
+
+        // The tab has to open inside the click handler or the browser blocks
+        // it as a popup, so open first and copy straight after. The write
+        // resolves while Google loads, and copyText falls back to
+        // execCommand on browsers that refuse the async clipboard.
         if (isUsableDestination(destination)) window.open(destination, '_blank', 'noopener');
-        if (text) copyText(text);
-        toast('Review copied — paste it into the box');
+
+        if (!text) {
+            toast('Write a line first — there is nothing to copy', true);
+            return;
+        }
+        copyText(text).then((ok) => {
+            toast(ok
+                ? '✓ Review copied — paste it into the box and post'
+                : 'Could not copy automatically — select the text and copy', !ok);
+        });
+
+        // Copying is what we came for, so say so on the button too: people
+        // come back to this tab after posting and want to know it happened.
+        const button = el('openGoogle');
+        if (button && button.dataset.done !== '1') {
+            button.dataset.done = '1';
+            button.textContent = 'Opened Google — review copied';
+            setTimeout(() => {
+                if (button) button.textContent = 'Copy & open Google review';
+                if (button) delete button.dataset.done;
+            }, 6000);
+        }
         logOnce();
     });
 
@@ -779,6 +860,7 @@ async function init() {
         state.review = String(saved.review || '');
         (Array.isArray(saved.highlights) ? saved.highlights : [])
             .forEach((h) => state.highlights.add(String(h)));
+        state.others = (Array.isArray(saved.others) ? saved.others : []).map((value) => String(value));
     }
 
     if (state.rating === 5 && state.review) {

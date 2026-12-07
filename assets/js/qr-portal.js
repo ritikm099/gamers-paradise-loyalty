@@ -120,6 +120,49 @@ async function drawQr(node, text, size) {
     node.appendChild(img);
 }
 
+/**
+ * Stickers get printed in batches and a pile of identical QR squares cannot be
+ * told apart, so the code (D158) is burned into the PNG under the QR. It sits
+ * outside the quiet zone, which keeps the symbol scannable.
+ */
+function withCodeCaption(qrDataUrl, code) {
+    return new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => {
+            try {
+                const size = image.naturalWidth || image.width || 1024;
+                const pad = Math.round(size * 0.05);
+                const captionSize = Math.round(size * 0.13);
+                const captionGap = Math.round(size * 0.03);
+
+                const canvas = document.createElement('canvas');
+                canvas.width = size + pad * 2;
+                canvas.height = pad + size + captionGap + captionSize + pad;
+
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(image, pad, pad, size, size);
+
+                ctx.fillStyle = '#000000';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = `700 ${captionSize}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
+                ctx.fillText(
+                    String(code || '').toUpperCase(),
+                    canvas.width / 2,
+                    pad + size + captionGap + captionSize / 2
+                );
+                resolve(canvas.toDataURL('image/png'));
+            } catch (e) {
+                reject(e);
+            }
+        };
+        image.onerror = () => reject(new Error('caption failed'));
+        image.src = qrDataUrl;
+    });
+}
+
 async function downloadPng(record, button) {
     const text = qrLink(state.base, record.code);
     const lib = await loadQrLib();
@@ -130,7 +173,7 @@ async function downloadPng(record, button) {
     }
     if (button) button.disabled = true;
     try {
-        const dataUrl = await new Promise((resolve, reject) => {
+        const qrDataUrl = await new Promise((resolve, reject) => {
             lib.toDataURL(text, {
                 margin: 2,
                 width: 1024,
@@ -138,6 +181,9 @@ async function downloadPng(record, button) {
                 color: { dark: '#000000', light: '#ffffff' }
             }, (err, url) => (err ? reject(err) : resolve(url)));
         });
+        // The caption is a nicety: a QR without it still scans, so never fail
+        // the download over it.
+        const dataUrl = await withCodeCaption(qrDataUrl, record.code).catch(() => qrDataUrl);
         const link = document.createElement('a');
         link.href = dataUrl;
         link.download = `qr-${record.code}.png`;
@@ -294,7 +340,7 @@ function questionsFromRecord(record) {
     const saved = Array.isArray(record.questions) ? record.questions : [];
     const rows = saved.map((q) => ({
         label: String((q && q.label) || ''),
-        options: Array.isArray(q && q.options) ? q.options.join(', ') : ''
+        options: Array.isArray(q && q.options) ? q.options.join('; ') : ''
     }));
     if (rows.length) return rows;
 
@@ -309,7 +355,7 @@ function questionRows(rows) {
             <input class="qr-q-label" data-qfield="label" value="${escapeHtml(row.label)}"
                 placeholder="What did you enjoy?" maxlength="60" aria-label="Question">
             <input class="qr-q-options" data-qfield="options" value="${escapeHtml(row.options)}"
-                placeholder="butter chicken, cosy lighting" aria-label="Options, comma separated">
+                placeholder="Valorant; CSGO; GTA6; WWE" aria-label="Options, separated by semicolons">
             <button class="qr-q-del" type="button" data-qdel aria-label="Remove question">✕</button>
         </div>`).join('');
 }
@@ -381,8 +427,9 @@ function editorHtml(draft) {
                 <label>Feedback questions</label>
                 <div class="qr-questions" id="fQuestions">${questionRows(draft.questions)}</div>
                 <button class="ghost-btn" type="button" id="fAddQuestion">+ Add question</button>
-                <span class="hint">Each question can offer options the customer taps — those phrases are woven
-                    into the draft. Example: “What did you enjoy?” with “butter chicken, cosy lighting”.
+                <span class="hint">Separate the options with <strong>;</strong> — those phrases are woven into
+                    the draft, and the customer also gets an “Other” box to type their own.
+                    Example: “Which games did you play?” with “Valorant; CSGO; GTA6; WWE”.
                     Leave options blank for a single yes/no chip.</span>
             </div>
             <div class="qr-field">
@@ -540,7 +587,9 @@ function wireEditor(draft) {
             .map((row) => ({
                 label: (row.querySelector('[data-qfield="label"]').value || '').trim(),
                 options: (row.querySelector('[data-qfield="options"]').value || '')
-                    .split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8)
+                    // Semicolons are the documented separator; commas and line
+                    // breaks are accepted too because that is how people type.
+                    .split(/[;,\n]/).map((s) => s.trim()).filter(Boolean).slice(0, 8)
             }))
             .filter((q) => q.label || q.options.length)
             .slice(0, 6);

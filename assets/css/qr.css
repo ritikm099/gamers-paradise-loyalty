@@ -749,6 +749,23 @@ body.qr-review .page-shell > * {
 .review-q__group + .review-q__group {
     margin-top: 14px;
 }
+/* "Other" is a fallback, so it reads as an aside rather than a peer option. */
+.review-chip--other {
+    border-style: dashed;
+    color: var(--muted);
+}
+.review-chip--other[aria-pressed="true"] {
+    color: var(--text);
+    border-style: solid;
+}
+.review-q__other {
+    margin-top: 8px;
+}
+.review-q__other input {
+    width: 100%;
+    padding: 12px 14px;
+    font-size: 13.5px;
+}
 .chips {
     display: flex;
     flex-wrap: wrap;
