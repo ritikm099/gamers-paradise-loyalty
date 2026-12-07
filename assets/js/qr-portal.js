@@ -124,43 +124,36 @@ async function drawQr(node, text, size) {
  * Stickers get printed in batches and a pile of identical QR squares cannot be
  * told apart, so the code (D158) is burned into the PNG under the QR. It sits
  * outside the quiet zone, which keeps the symbol scannable.
+ *
+ * The QR is drawn onto a canvas with the library and then copied canvas-to-canvas,
+ * so there is no <img> load in between that could silently never finish and drop
+ * the caption.
  */
-function withCodeCaption(qrDataUrl, code) {
-    return new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => {
-            try {
-                const size = image.naturalWidth || image.width || 1024;
-                const pad = Math.round(size * 0.05);
-                const captionSize = Math.round(size * 0.13);
-                const captionGap = Math.round(size * 0.03);
+function composeCodeCaption(qrCanvas, code) {
+    const size = qrCanvas.width || 1024;
+    const pad = Math.round(size * 0.05);
+    const captionSize = Math.round(size * 0.15);
+    const captionGap = Math.round(size * 0.04);
 
-                const canvas = document.createElement('canvas');
-                canvas.width = size + pad * 2;
-                canvas.height = pad + size + captionGap + captionSize + pad;
+    const canvas = document.createElement('canvas');
+    canvas.width = size + pad * 2;
+    canvas.height = pad + size + captionGap + captionSize + pad;
 
-                const ctx = canvas.getContext('2d');
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(image, pad, pad, size, size);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(qrCanvas, pad, pad, size, size);
 
-                ctx.fillStyle = '#000000';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.font = `700 ${captionSize}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
-                ctx.fillText(
-                    String(code || '').toUpperCase(),
-                    canvas.width / 2,
-                    pad + size + captionGap + captionSize / 2
-                );
-                resolve(canvas.toDataURL('image/png'));
-            } catch (e) {
-                reject(e);
-            }
-        };
-        image.onerror = () => reject(new Error('caption failed'));
-        image.src = qrDataUrl;
-    });
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${captionSize}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(
+        String(code || '').toUpperCase(),
+        canvas.width / 2,
+        pad + size + captionGap + captionSize / 2
+    );
+    return canvas;
 }
 
 async function downloadPng(record, button) {
@@ -173,17 +166,21 @@ async function downloadPng(record, button) {
     }
     if (button) button.disabled = true;
     try {
-        const qrDataUrl = await new Promise((resolve, reject) => {
-            lib.toDataURL(text, {
+        const qrCanvas = document.createElement('canvas');
+        await new Promise((resolve, reject) => {
+            lib.toCanvas(qrCanvas, text, {
                 margin: 2,
                 width: 1024,
                 errorCorrectionLevel: 'M',
                 color: { dark: '#000000', light: '#ffffff' }
-            }, (err, url) => (err ? reject(err) : resolve(url)));
+            }, (err) => (err ? reject(err) : resolve()));
         });
         // The caption is a nicety: a QR without it still scans, so never fail
         // the download over it.
-        const dataUrl = await withCodeCaption(qrDataUrl, record.code).catch(() => qrDataUrl);
+        let dataUrl = qrCanvas.toDataURL('image/png');
+        try {
+            dataUrl = composeCodeCaption(qrCanvas, record.code).toDataURL('image/png');
+        } catch (e) { /* keep the plain QR */ }
         const link = document.createElement('a');
         link.href = dataUrl;
         link.download = `qr-${record.code}.png`;

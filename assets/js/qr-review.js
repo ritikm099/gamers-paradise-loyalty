@@ -24,14 +24,6 @@ const CAPTIONS = ['Not great', 'Could be better', 'It was okay', 'Really good', 
 
 // One extra prompt so every draft has a concrete detail in it — specifics
 // are what survive Google's duplicate-review filter.
-const DETAIL_PLACEHOLDER = {
-    'cafe-restaurant': 'What did you order?',
-    'gaming-cafe': 'What did you play?',
-    salon: 'Which service did you get?',
-    shop: 'What did you buy?',
-    other: 'What made it good?'
-};
-
 const state = {
     code: '',
     record: null,
@@ -64,21 +56,22 @@ function toast(message, isError = false) {
     toastTimer = setTimeout(() => node.classList.remove('show'), 2600);
 }
 
-async function copyText(text) {
-    try {
-        if (navigator.clipboard && window.isSecureContext) {
-            await navigator.clipboard.writeText(text);
-            return true;
-        }
-    } catch (e) { /* falls through to execCommand */ }
+// Synchronous copy, used first because it works while this tab still has
+// focus. Chrome rejects the async clipboard API with "document is not
+// focused" once a new tab takes focus, and a hidden textarea cannot be
+// selected in a background tab either — so the write has to happen before
+// window.open steals focus, not after.
+function copyTextSync(text) {
     const area = document.createElement('textarea');
     area.value = text;
     area.setAttribute('readonly', '');
+    area.setAttribute('aria-hidden', 'true');
     area.style.position = 'fixed';
     area.style.top = '-100px';
     area.style.opacity = '0';
     document.body.appendChild(area);
     area.select();
+    area.setSelectionRange(0, text.length);
     let ok = false;
     try {
         ok = document.execCommand('copy');
@@ -87,6 +80,17 @@ async function copyText(text) {
     }
     area.remove();
     return ok;
+}
+
+async function copyText(text) {
+    if (copyTextSync(text)) return true;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch (e) { /* nothing left to try */ }
+    return false;
 }
 
 function businessName() {
@@ -200,7 +204,6 @@ function questionsMarkup() {
 function renderRate() {
     const type = businessTypeOf(state.record && state.record.businessType);
     const name = state.record.businessName || '';
-    const detailHint = DETAIL_PLACEHOLDER[type.id] || DETAIL_PLACEHOLDER.other;
 
     el('reviewRoot').innerHTML = `
         <div class="review-card">
@@ -221,9 +224,9 @@ function renderRate() {
             <div class="review-q" id="reviewQuestions" hidden>
                 ${questionsMarkup()}
                 <div class="review-detail-field" id="reviewDetailField" hidden>
-                    <div class="review-q__title">One detail</div>
+                    <div class="review-q__title">Any feedback for us?</div>
                     <input class="review-detail" id="reviewDetail" type="text" maxlength="60"
-                        placeholder="${escapeHtml(detailHint)}" autocomplete="off">
+                        aria-label="Any feedback for us" autocomplete="off">
                 </div>
             </div>
 
@@ -379,8 +382,9 @@ function renderCompose(restore = false) {
 
             <ol class="review-steps">
                 <li>Tap <strong>Copy &amp; open Google review</strong>.</li>
-                <li>Your review is already copied — tap the review box on Google.</li>
-                <li>Paste, then post. That is it.</li>
+                <li>On Google, tap the review box and choose <strong>Paste</strong>
+                    (or long-press → Paste).</li>
+                <li>Post. That is it.</li>
             </ol>
         </div>`;
 
@@ -444,21 +448,27 @@ function wireCompose() {
         const text = area.value.trim();
         const destination = state.record.destination;
 
-        // The tab has to open inside the click handler or the browser blocks
-        // it as a popup, so open first and copy straight after. The write
-        // resolves while Google loads, and copyText falls back to
-        // execCommand on browsers that refuse the async clipboard.
-        if (isUsableDestination(destination)) window.open(destination, '_blank', 'noopener');
-
         if (!text) {
             toast('Write a line first — there is nothing to copy', true);
             return;
         }
-        copyText(text).then((ok) => {
-            toast(ok
-                ? '✓ Review copied — paste it into the box and post'
-                : 'Could not copy automatically — select the text and copy', !ok);
-        });
+
+        // Copy first, open second. Copying after window.open looks tidier but
+        // silently fails: the new tab has focus, so the browser refuses the
+        // clipboard write and Google's box pastes nothing. Both calls still
+        // run inside the click, so the popup is not blocked either.
+        const ok = copyTextSync(text);
+        const opened = isUsableDestination(destination);
+        if (opened) window.open(destination, '_blank', 'noopener');
+
+        if (!ok) {
+            copyText(text).then((late) => {
+                if (!late) toast('Could not copy automatically — select the text and copy', true);
+            });
+        } else if (!opened) {
+            // Nothing stole focus, so this toast is actually visible.
+            toast('✓ Review copied — paste it into Google Maps');
+        }
 
         // Copying is what we came for, so say so on the button too: people
         // come back to this tab after posting and want to know it happened.
