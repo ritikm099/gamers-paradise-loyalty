@@ -32,6 +32,7 @@ const state = {
     // Typed "Other" answers; a preset list never covers every game or dish.
     others: [],
     review: '',
+    tone: '',
     detail: '',
     logged: false,
     generating: false
@@ -702,6 +703,124 @@ const OPTION_LINES = [
     (option) => `Honestly, the ${option} made the visit.`
 ];
 
+// Two extra voices. Plain English reads like a normal customer; the other two
+// keep the drafts from all reading the same after the tenth sticker is scanned,
+// without ever changing what the customer actually said.
+const GENZ_OPENERS = [
+    (name) => `Okay so ${name} is actually goated.`,
+    (name) => `ngl ${name} was a whole vibe.`,
+    (name) => `Went to ${name} with the squad and it did not disappoint.`,
+    (name) => `Pulled up to ${name} last weekend and honestly, no regrets.`,
+    (name) => `${name} understood the assignment.`,
+    (name) => `Lowkey ${name} is one of the better spots around here.`,
+    (name) => `Not me coming back to ${name} for the third time this month.`,
+    (name) => `${name}? Yeah, that was a W.`
+];
+
+const GENZ_CLOSERS = [
+    '10/10 would go again.',
+    'Yeah I am definitely coming back.',
+    'Adding this to the rotation fr.',
+    'Go, you will get it.',
+    'No notes, honestly.',
+    'That is all. Five stars.',
+    'Will be back with more people next time.',
+    'Worth it fr.'
+];
+
+const GENZ_KEYWORD_LINES = [
+    (kw) => `If you are looking for ${kw}, this is it.`,
+    (kw) => `Came for ${kw}, stayed for the vibes.`,
+    (kw) => `${kw} here is actually elite.`,
+    (kw) => `${kw} did not miss.`
+];
+
+const GENZ_DETAIL_LINES = [
+    (detail) => `Got ${detail} and it slapped.`,
+    (detail) => `Tried ${detail} and yeah, that was the move.`,
+    (detail) => `${detail} was genuinely the highlight.`,
+    (detail) => `Went specifically for ${detail} and it was worth it.`
+];
+
+const GENZ_OPTION_LINES = [
+    (option) => `The ${option}?? elite.`,
+    (option) => `The ${option} was the best part honestly.`,
+    (option) => `The ${option} carried the whole visit.`,
+    (option) => `We were there mostly for the ${option} and it delivered.`
+];
+
+const HINGLISH_OPENERS = [
+    (name) => `Kal hi ${name} gaya tha and honestly mast laga.`,
+    (name) => `${name} ka vibe accha hai, main regularly aata hoon.`,
+    (name) => `Doston ke saath ${name} gaye the aur sab ko pasand aaya.`,
+    (name) => `${name} pehli baar try kiya aur ab samajh aa gaya log kyun recommend karte hain.`,
+    (name) => `${name} mein time kaise nikal gaya pata hi nahi chala.`,
+    (name) => `${name} ab mera default spot ban gaya hai.`
+];
+
+const HINGLISH_CLOSERS = [
+    'Dobara pakka aaunga.',
+    'Sabko recommend karunga, no doubt.',
+    'Paisa vasool tha.',
+    'Achhi jagah hai, zaroor try karo.',
+    'Next time aur logon ko leke aaunga.',
+    'Koi complaint nahi, full paisa vasool.',
+    'Ghar ke paas hota to roz aata.'
+];
+
+const HINGLISH_KEYWORD_LINES = [
+    (kw) => `${kw} ke liye best jagah hai ye.`,
+    (kw) => `${kw} ke liye hi aaya tha, pasand aa gaya.`,
+    (kw) => `${kw} chahiye to yahi aao.`
+];
+
+const HINGLISH_DETAIL_LINES = [
+    (detail) => `${detail} order kiya tha aur bilkul sahi tha.`,
+    (detail) => `${detail} ke liye hi gaya tha, worth tha.`,
+    (detail) => `${detail} hi dobara aane ki wajah hai.`
+];
+
+const HINGLISH_OPTION_LINES = [
+    (option) => `${option} sabse best tha.`,
+    (option) => `${option} ke liye hi log aate hain lagta hai.`,
+    (option) => `${option} honestly visit ka highlight tha.`
+];
+
+const BANKS = {
+    plain: {
+        openers: OPENERS,
+        closers: CLOSERS,
+        keyword: KEYWORD_LINES,
+        detail: DETAIL_LINES,
+        option: OPTION_LINES
+    },
+    genz: {
+        openers: GENZ_OPENERS,
+        closers: GENZ_CLOSERS,
+        keyword: GENZ_KEYWORD_LINES,
+        detail: GENZ_DETAIL_LINES,
+        option: GENZ_OPTION_LINES
+    },
+    hinglish: {
+        openers: HINGLISH_OPENERS,
+        closers: HINGLISH_CLOSERS,
+        keyword: HINGLISH_KEYWORD_LINES,
+        detail: HINGLISH_DETAIL_LINES,
+        option: HINGLISH_OPTION_LINES
+    }
+};
+
+const TONE_LABELS = { plain: 'plain', genz: 'casual', hinglish: 'Hinglish' };
+let lastTone = '';
+
+/** Random voice, never the same one twice in a row. */
+function pickTone() {
+    const tones = Object.keys(BANKS).filter((tone) => tone !== lastTone);
+    const tone = pick(tones.length ? tones : Object.keys(BANKS));
+    lastTone = tone;
+    return tone;
+}
+
 function pick(list) {
     return list[Math.floor(Math.random() * list.length)];
 }
@@ -740,7 +859,8 @@ function cleanDetail(input) {
 }
 
 /** Builds the draft on the device — no account, no network, no sign-in. */
-function composeLocally(record, highlights, detail) {
+function composeLocally(record, highlights, detail, tone) {
+    const bank = BANKS[tone] || BANKS.plain;
     const name = record.businessName || 'this place';
     const keywords = keywordsFor(record);
 
@@ -759,19 +879,19 @@ function composeLocally(record, highlights, detail) {
 
     // Different template per option: two "really stood out" sentences in a
     // row is exactly what makes a draft read machine-made.
-    const optionTemplates = shuffled(OPTION_LINES);
+    const optionTemplates = shuffled(bank.option);
     const optionSentences = shuffled([...new Set(phrases)])
         .slice(0, 2)
         .map((phrase, index) => optionTemplates[index % optionTemplates.length](phrase));
     const detailSentences = shuffled(details).slice(0, 2);
 
-    const openerIndex = pickFresh(OPENERS, lastOpener);
+    const openerIndex = pickFresh(bank.openers, lastOpener);
     lastOpener = openerIndex;
-    const closerIndex = pickFresh(CLOSERS, lastCloser);
+    const closerIndex = pickFresh(bank.closers, lastCloser);
     lastCloser = closerIndex;
 
-    const parts = [OPENERS[openerIndex](name)];
-    if (detail) parts.push(pick(DETAIL_LINES)(detail));
+    const parts = [bank.openers[openerIndex](name)];
+    if (detail) parts.push(pick(bank.detail)(detail));
     parts.push(...optionSentences);
     // One generic sentence at most when the customer already gave options.
     parts.push(...detailSentences.slice(0, optionSentences.length ? 1 : 2));
@@ -779,10 +899,10 @@ function composeLocally(record, highlights, detail) {
     // One keyword sentence at most, and only when the phrase reads naturally.
     const usable = keywords.filter((kw) => kw.length <= 40);
     if (usable.length && Math.random() < 0.75) {
-        parts.push(pick(KEYWORD_LINES)(pick(usable)));
+        parts.push(pick(bank.keyword)(pick(usable)));
     }
 
-    parts.push(CLOSERS[closerIndex]);
+    parts.push(bank.closers[closerIndex]);
 
     // A four-sentence draft reads like an essay on a phone; trim if it runs long.
     if (parts.join(' ').split(/\s+/).length > 62) {
@@ -797,14 +917,18 @@ function generateReview() {
     const area = el('reviewText');
     if (!area) return;
 
-    const text = composeLocally(state.record, chosenHighlights(), cleanDetail(state.detail));
+    // A fresh voice each time: plain, casual/Gen-Z, or Hinglish. "Write
+    // another version" therefore changes more than the wording.
+    const tone = pickTone();
+    const text = composeLocally(state.record, chosenHighlights(), cleanDetail(state.detail), tone);
 
     state.review = text;
+    state.tone = tone;
     state.generating = false;
     area.value = text;
     updateCounter();
     saveDraft();
-    setAiState('Drafted on this device — edit it if you like.', false);
+    setAiState(`Drafted on this device — ${TONE_LABELS[tone]} voice. Edit it if you like.`, false);
 }
 
 function logOnce() {

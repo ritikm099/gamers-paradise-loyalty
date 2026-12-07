@@ -74,22 +74,53 @@ async function copyText(text) {
     return ok;
 }
 
-// ─── QR rendering (CDN library, hosted-image fallback) ───
+// ─── QR rendering (vendored library, hosted-image fallback) ───
 
+// The library is committed in assets/vendor: the old CDN URL
+// (qrcode@1.5.4/build/qrcode.min.js) does not exist, so loading it always
+// failed and every sticker fell back to a hosted image with no code under it.
 let qrPromise = null;
 function loadQrLib() {
-    if (window.QRCode) return Promise.resolve(window.QRCode);
+    if (window.qrcode) return Promise.resolve(window.qrcode);
     if (!qrPromise) {
         qrPromise = new Promise((resolve, reject) => {
             const script = document.createElement('script');
-            script.src = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js';
+            script.src = new URL('../vendor/qrcode.min.js', import.meta.url).href;
             script.async = true;
-            script.onload = () => (window.QRCode ? resolve(window.QRCode) : reject(new Error('missing')));
+            script.onload = () => (window.qrcode ? resolve(window.qrcode) : reject(new Error('missing')));
             script.onerror = () => reject(new Error('blocked'));
             document.head.appendChild(script);
         }).catch(() => null);
     }
     return qrPromise;
+}
+
+/** Paints the QR modules onto a canvas at (roughly) the requested size. */
+function qrCanvasFor(lib, text, size, margin = 2) {
+    const qr = lib(0, 'M');
+    qr.addData(text);
+    qr.make();
+
+    const count = qr.getModuleCount();
+    const cell = Math.max(1, Math.round(size / (count + margin * 2)));
+    const side = cell * (count + margin * 2);
+    const offset = cell * margin;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = side;
+    canvas.height = side;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, side, side);
+    ctx.fillStyle = '#000000';
+    for (let row = 0; row < count; row++) {
+        for (let col = 0; col < count; col++) {
+            if (qr.isDark(row, col)) {
+                ctx.fillRect(offset + col * cell, offset + row * cell, cell, cell);
+            }
+        }
+    }
+    return canvas;
 }
 
 function hostedQr(text, size) {
@@ -101,14 +132,10 @@ async function drawQr(node, text, size) {
     const lib = await loadQrLib();
     node.textContent = '';
     if (lib) {
-        const canvas = document.createElement('canvas');
-        canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', 'QR code');
         try {
-            await new Promise((resolve, reject) => {
-                lib.toCanvas(canvas, text, { margin: 1, width: size, errorCorrectionLevel: 'M' },
-                    (err) => (err ? reject(err) : resolve()));
-            });
+            const canvas = qrCanvasFor(lib, text, size, 1);
+            canvas.setAttribute('role', 'img');
+            canvas.setAttribute('aria-label', 'QR code');
             node.appendChild(canvas);
             return;
         } catch (e) { /* fall back to the hosted image below */ }
@@ -166,15 +193,7 @@ async function downloadPng(record, button) {
     }
     if (button) button.disabled = true;
     try {
-        const qrCanvas = document.createElement('canvas');
-        await new Promise((resolve, reject) => {
-            lib.toCanvas(qrCanvas, text, {
-                margin: 2,
-                width: 1024,
-                errorCorrectionLevel: 'M',
-                color: { dark: '#000000', light: '#ffffff' }
-            }, (err) => (err ? reject(err) : resolve()));
-        });
+        const qrCanvas = qrCanvasFor(lib, text, 1024, 2);
         // The caption is a nicety: a QR without it still scans, so never fail
         // the download over it.
         let dataUrl = qrCanvas.toDataURL('image/png');
